@@ -48,7 +48,11 @@ class MainActivity : Activity() {
         }
         web.webViewClient = WebViewClient()
         web.addJavascriptInterface(BioBridge(), "Bio")
-        web.addJavascriptInterface(DeviceAuth(this), "Dev")
+        val auth = DeviceAuth(this)
+        web.addJavascriptInterface(auth, "Dev")
+        web.addJavascriptInterface(Discovery(this, auth) { json ->
+            web.post { web.evaluateJavascript("window.onFound && window.onFound(" + JSONObject.quote(json) + ")", null) }
+        }, "Net")
 
         if (savedInstanceState == null) {
             web.loadUrl("file:///android_asset/index.html")

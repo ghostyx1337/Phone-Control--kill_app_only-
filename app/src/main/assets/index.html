@@ -236,6 +236,15 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
   opacity:0;transform:scale(.3) rotate(-30deg);transition:opacity .5s,transform .7s var(--spring);box-shadow:0 0 24px rgba(34,197,94,.35)}
 .shield.show{opacity:1;transform:none}
 .shield svg{width:22px;height:22px;fill:none;stroke:#5ee08a;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+.found{min-height:22px;margin:-2px 0 12px;font-size:13px;color:var(--muted);text-align:center;max-width:340px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;transition:color .4s}
+.found.scan::after{content:"";width:14px;height:14px;border:2px solid rgba(255,255,255,.2);border-top-color:#8fb0ff;border-radius:50%;animation:spin .8s linear infinite}
+.found.ok{color:#5ee08a;animation:rise .5s var(--ease)}
+.found.bad{color:#ffb4a8;cursor:pointer}
+.found .chip{padding:6px 12px;border-radius:99px;background:rgba(255,255,255,.08);color:var(--text);font-size:13px;transition:transform .2s var(--spring),background .3s}
+.found .chip:active{transform:scale(.92)}
+.found .chip.cur{background:rgba(34,197,94,.25);color:#5ee08a}
+#addr.flash{animation:addrFlash 1s ease-out}
+@keyframes addrFlash{0%{box-shadow:0 0 0 0 rgba(34,197,94,.8);border-color:#22c55e}100%{box-shadow:0 0 0 16px rgba(34,197,94,0)}}
 </style></head><body>
 <div class=bg><i></i><i></i><i></i></div><canvas id=fx></canvas><div class=stars id=stars></div><div class=shock id=shock></div>
 
@@ -246,6 +255,7 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
   <h1 class=st style="--i:1">PC Control</h1>
   <div class="hint st" style="--i:2">Enter your PIN</div>
   <input id=addr class=st style="--i:3" type=text inputmode=url autocapitalize=off autocomplete=off spellcheck=false placeholder="PC address  (192.168.1.20:8000)">
+  <div class="found st" id=found style="--i:3"></div>
   <div class="pinrow st" id=pinrow style="--i:4">
     <input id=pin type=password autocomplete=current-password placeholder="• • • •" enterkeyhint=go>
     <button id=go aria-label=Unlock><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
@@ -329,7 +339,7 @@ function show(id) {
   for (const v of ['login', 'main']) { const el = $(v); if (v === id) { el.classList.remove('leave'); el.classList.add('active'); }
     else if (el.classList.contains('active')) { el.classList.remove('active'); el.classList.add('leave'); setTimeout(() => el.classList.remove('leave'), 800); } }
   document.body.classList.toggle('inmain', id === 'main');
-  if (id === 'login') setTimeout(() => { const a = !window._noAuto; window._noAuto = false; bioInit(a); }, 900);
+  if (id === 'login') setTimeout(() => { const a = !window._noAuto; window._noAuto = false; bioInit(a); findPc(); }, 900);
   if (id !== 'main') document.body.classList.remove('on');
 }
 function shake() { const b = $('pinrow'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); buzz([30,40,30]); }
@@ -452,7 +462,7 @@ async function refresh() {
   if (busy) return;
   try { const r = await api({action:'list'}); $('offline').classList.remove('show');
     if (r.ok) render(r.data.processes); else if (r.status === 401) lock(); }
-  catch(e) { $('offline').classList.add('show'); }
+  catch(e) { $('offline').classList.add('show'); silentFind(); }
 }
 function startPoll() { clearInterval(timer); timer = setInterval(() => { if (!document.hidden) refresh(); }, 4000); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && pin) refresh(); });
@@ -485,7 +495,7 @@ function bioInit(auto) {
 }
 function bioTry() {
   if (bioBusy || !window.Bio) return;
-  if (!base()) { $('err').textContent = 'Enter the PC address first'; shake(); return; }
+  if (!base()) { if (window.Net) { pendingBio = true; findPc(); return; } $('err').textContent = 'Enter the PC address first'; shake(); return; }
   $('err').textContent = ''; bioBusy = true; $('fp').classList.add('scan'); Bio.unlock();
 }
 window.onBioPin = p => {
@@ -547,6 +557,38 @@ $('psYes').onclick = async () => {
   } catch (e) { $('psErr').textContent = e.name === 'AbortError' ? 'PC did not answer' : e.message; buzz(40); }
   finally { clearTimeout(to); btn.disabled = false; btn.textContent = Dev.isPaired() ? 'Unpair' : 'Pair'; }
 };
+
+// ---------- find the PC automatically (Android app only)
+let finding = false, silent = false, pendingBio = false, lastFind = 0;
+function findPc() {
+  if (!window.Net || finding) return;
+  finding = true; silent = false; lastFind = Date.now();
+  const f = $('found'); f.className = 'found st scan'; f.textContent = 'Looking for your PC… ';
+  Net.start();
+}
+function silentFind() {   // connection lost while using the app: the PC's IP may have changed
+  if (!window.Net || finding || Date.now() - lastFind < 15000) return;
+  finding = true; silent = true; lastFind = Date.now(); Net.start();
+}
+function useFound(x, list) {
+  const a = x.ip + ':' + x.port, el = $('addr');
+  if (el.value.trim() !== a) { el.value = a; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+  localStorage.setItem('addr', a);
+  const f = $('found'); f.className = 'found st ok'; f.innerHTML = '';
+  const t = document.createElement('span'); t.textContent = '✓ Found ' + x.name + (x.verified ? ' (verified)' : '') + ' · ' + a; f.appendChild(t);
+  if (list.length > 1) list.forEach(o => { const c = document.createElement('button'); c.className = 'chip' + (o === x ? ' cur' : ''); c.textContent = o.name;
+    c.onclick = () => { buzz(12); useFound(o, list); }; f.appendChild(c); });
+}
+window.onFound = s => {
+  finding = false; let list = []; try { list = JSON.parse(s); } catch(e) {}
+  if (silent) { silent = false; if (list.length) { const a = list[0].ip + ':' + list[0].port;
+    if (a !== ($('addr').value.trim())) { $('addr').value = a; localStorage.setItem('addr', a); toast('PC address updated'); } } return; }
+  const f = $('found');
+  if (!list.length) { f.className = 'found st bad'; f.textContent = 'PC not found - tap to retry or type its address'; pendingBio = false; return; }
+  useFound(list[0], list);
+  if (pendingBio) { pendingBio = false; bioTry(); }
+};
+$('found').onclick = () => { if ($('found').classList.contains('bad')) { buzz(12); findPc(); } };
 
 $('addr').value = localStorage.getItem('addr') || '';
 plinkUpdate();

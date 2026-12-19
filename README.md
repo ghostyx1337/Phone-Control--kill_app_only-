@@ -42,3 +42,11 @@ Notes: a MAC can be faked and Android hides other devices' MACs from apps, so th
 
 ### Commands
 `python phone_control.py --pair` / `--devices` / `--unpair NAME_OR_ID`
+
+## Automatic PC address
+You don't need to type the IP any more. When the PIN page opens, the app sends a small broadcast on your network and the PC answers with its name and port. The address field fills itself in (and updates later if the PC's IP changes).
+- The PC must be running the new `phone_control.py`. Run `python phone_control.py --install` once more as Administrator so Windows allows the discovery port (UDP 45454). Or allow it in the firewall by hand.
+- Once your phone is paired, only the answer signed by your own PC is accepted, so another PC on the network can't be picked by mistake.
+- If more than one PC answers, tap the one you want. If none answers, tap the message to retry or type the address by hand.
+- It works on Wi-Fi and USB tethering. Some guest or public Wi-Fi networks block broadcasts.
+- To turn it off on the PC set `"discovery": false` in `config.json`.

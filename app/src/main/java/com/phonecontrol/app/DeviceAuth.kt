@@ -85,6 +85,13 @@ class DeviceAuth(ctx: Context) {
         return MessageDigest.isEqual(expected.toByteArray(), sig.toByteArray())
     }
 
+    /** Used by Discovery (not exposed to the page): is this discovery answer signed by our paired PC? */
+    fun verifyDisc(nonce: String, name: String, port: Int, sig: String): Boolean {
+        val k = loadKey() ?: return false
+        val expected = hmacHex(k, "disc|$nonce|$name|$port")
+        return MessageDigest.isEqual(expected.toByteArray(), sig.toByteArray())
+    }
+
     @JavascriptInterface
     fun unpair() {
         prefs.edit().remove("k_iv").remove("k_ct").apply()
