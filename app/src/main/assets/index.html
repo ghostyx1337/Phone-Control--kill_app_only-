@@ -580,11 +580,11 @@ function useFound(x, list) {
     c.onclick = () => { buzz(12); useFound(o, list); }; f.appendChild(c); });
 }
 window.onFound = s => {
-  finding = false; let list = []; try { list = JSON.parse(s); } catch(e) {}
+  finding = false; let list = [], tried = ''; try { const o = JSON.parse(s); list = Array.isArray(o) ? o : (o.list || []); tried = o.tried || ''; } catch(e) {}
   if (silent) { silent = false; if (list.length) { const a = list[0].ip + ':' + list[0].port;
     if (a !== ($('addr').value.trim())) { $('addr').value = a; localStorage.setItem('addr', a); toast('PC address updated'); } } return; }
   const f = $('found');
-  if (!list.length) { f.className = 'found st bad'; f.textContent = 'PC not found - tap to retry or type its address'; pendingBio = false; return; }
+  if (!list.length) { f.className = 'found st bad'; f.textContent = 'PC not found - tap to retry or type its address' + (tried ? '  [searched: ' + tried + ']' : ''); pendingBio = false; return; }
   useFound(list[0], list);
   if (pendingBio) { pendingBio = false; bioTry(); }
 };

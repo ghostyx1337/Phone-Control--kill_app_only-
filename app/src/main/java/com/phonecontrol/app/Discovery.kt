@@ -2,7 +2,7 @@ package com.phonecontrol.app
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
@@ -11,14 +11,17 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 
 /**
- * Finds the PC on the local network: sends a small UDP broadcast and the PC (phone_control.py)
- * answers with its name and port. If this phone is paired, only an answer signed with the shared
- * key is accepted, so a different PC can never be picked by mistake.
+ * Finds the PC: sends a small UDP broadcast on EVERY network interface of the phone (Wi-Fi,
+ * Ethernet and the USB-tethering link) and the PC (phone_control.py) answers with its name and port.
+ * If nobody answers the broadcast, it also tries every address of the local subnet directly.
+ * If this phone is paired, only an answer signed with the shared key is accepted.
  * Exposed to the page as "Net"; the result comes back through window.onFound(json).
  */
 class Discovery(
@@ -29,6 +32,8 @@ class Discovery(
     @Volatile
     private var running = false
 
+    private class Cand(val name: String, val local: Inet4Address, val bcast: InetAddress, val prefix: Int)
+
     @JavascriptInterface
     fun start() {
         if (running) return
@@ -37,11 +42,35 @@ class Discovery(
             val out = try {
                 search()
             } catch (e: Exception) {
-                "[]"
+                JSONObject().put("list", JSONArray()).put("tried", "error: " + e.message).toString()
             }
             running = false
             onResult(out)
         }.start()
+    }
+
+    private fun candidates(): List<Cand> {
+        val out = ArrayList<Cand>()
+        val all = NetworkInterface.getNetworkInterfaces() ?: return out
+        for (ni in all) {
+            try {
+                if (!ni.isUp || ni.isLoopback) continue
+                val n = ni.name.lowercase()
+                // mobile data and VPN tunnels never lead to the PC
+                if (n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("tun") ||
+                    n.startsWith("dummy") || n.startsWith("v4-") || n.startsWith("clat")
+                ) continue
+                for (ia in ni.interfaceAddresses) {
+                    val a = ia.address
+                    val b = ia.broadcast
+                    if (a is Inet4Address && b != null) {
+                        out.add(Cand(ni.name, a, b, ia.networkPrefixLength.toInt()))
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return out
     }
 
     private fun search(): String {
@@ -58,76 +87,113 @@ class Discovery(
                 .toString().toByteArray(Charsets.UTF_8)
             val paired = auth.isPaired()
             val found = LinkedHashMap<String, JSONObject>()
+            val cands = candidates()
 
-            for (net in cm.allNetworks) {
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                ) continue
-                val lp = cm.getLinkProperties(net) ?: continue
-                val targets = ArrayList<InetAddress>()
-                for (la in lp.linkAddresses) {
-                    val a = la.address
-                    if (a is Inet4Address) targets.add(broadcast(a, la.prefixLength))
-                }
-                if (targets.isEmpty()) continue
-                targets.add(InetAddress.getByName("255.255.255.255"))
-
-                val sock = DatagramSocket()
-                try {
-                    net.bindSocket(sock)
-                    sock.broadcast = true
-                    sock.soTimeout = 300
-                    val end = System.currentTimeMillis() + 1500
-                    var next = 0L
-                    while (System.currentTimeMillis() < end) {
-                        if (System.currentTimeMillis() >= next) {
-                            for (t in targets) {
-                                try {
-                                    sock.send(DatagramPacket(req, req.size, t, PORT))
-                                } catch (_: Exception) {
-                                }
-                            }
-                            next = System.currentTimeMillis() + 600
-                        }
-                        try {
-                            val buf = ByteArray(1024)
-                            val pk = DatagramPacket(buf, buf.size)
-                            sock.receive(pk)
-                            val j = JSONObject(String(pk.data, 0, pk.length, Charsets.UTF_8))
-                            if (j.optString("t") != "pcctl") continue
-                            val name = j.optString("name")
-                            val port = j.optInt("port", 8000)
-                            val sig = j.optString("sig", "")
-                            var verified = false
-                            if (paired) {
-                                if (sig.isEmpty() || !auth.verifyDisc(nonce, name, port, sig)) continue
-                                verified = true
-                            }
-                            val ip = pk.address.hostAddress ?: continue
-                            found[ip] = JSONObject().put("ip", ip).put("port", port)
-                                .put("name", name).put("verified", verified)
-                        } catch (_: SocketTimeoutException) {
-                        } catch (_: Exception) {
-                        }
+            val threads = cands.map { c ->
+                Thread {
+                    try {
+                        probe(cm, c, req, nonce, paired, found)
+                    } catch (_: Exception) {
                     }
-                } finally {
-                    sock.close()
-                }
+                }.also { it.start() }
             }
+            threads.forEach { it.join() }
+
             val arr = JSONArray()
-            for (v in found.values) arr.put(v)
-            return arr.toString()
+            synchronized(found) { for (v in found.values) arr.put(v) }
+            val tried = cands.joinToString(", ") { it.name + " " + it.local.hostAddress + "/" + it.prefix }
+            return JSONObject().put("list", arr).put("tried", if (tried.isEmpty()) "no network found" else tried).toString()
         } finally {
             lock?.release()
         }
     }
 
-    private fun broadcast(a: Inet4Address, prefix: Int): InetAddress {
-        val ip = ByteBuffer.wrap(a.address).int
-        val mask = if (prefix <= 0) 0 else (-1 shl (32 - prefix))
-        val b = ip or mask.inv()
-        return InetAddress.getByAddress(ByteBuffer.allocate(4).putInt(b).array())
+    private fun probe(
+        cm: ConnectivityManager, c: Cand, req: ByteArray, nonce: String, paired: Boolean,
+        found: LinkedHashMap<String, JSONObject>
+    ) {
+        // Wi-Fi networks are known to Android: bind to them. The USB-tether link is not, so bind to its address.
+        val net: Network? = cm.allNetworks.firstOrNull { n ->
+            cm.getLinkProperties(n)?.linkAddresses?.any { it.address == c.local } == true
+        }
+        val sock: DatagramSocket
+        if (net != null) {
+            sock = DatagramSocket()
+            net.bindSocket(sock)
+        } else {
+            sock = DatagramSocket(InetSocketAddress(c.local, 0))
+        }
+        try {
+            sock.broadcast = true
+            sock.soTimeout = 250
+            val begin = System.currentTimeMillis()
+            val end = begin + 3500
+            var nextBroadcast = 0L
+            var swept = false
+            var firstAt = 0L
+            while (System.currentTimeMillis() < end) {
+                val now = System.currentTimeMillis()
+                if (firstAt != 0L && now - firstAt > 900) break
+                if (now >= nextBroadcast) {
+                    send(sock, req, c.bcast)
+                    send(sock, req, InetAddress.getByName("255.255.255.255"))
+                    nextBroadcast = now + 700
+                }
+                // nobody answered the broadcast: ask every address of the subnet directly
+                val none = synchronized(found) { found.isEmpty() }
+                if (!swept && none && now - begin > 1200) {
+                    swept = true
+                    sweep(sock, req, c)
+                }
+                try {
+                    val buf = ByteArray(1024)
+                    val pk = DatagramPacket(buf, buf.size)
+                    sock.receive(pk)
+                    val j = JSONObject(String(pk.data, 0, pk.length, Charsets.UTF_8))
+                    if (j.optString("t") != "pcctl") continue
+                    val name = j.optString("name")
+                    val port = j.optInt("port", 8000)
+                    val sig = j.optString("sig", "")
+                    var verified = false
+                    if (paired) {
+                        if (sig.isEmpty() || !auth.verifyDisc(nonce, name, port, sig)) continue
+                        verified = true
+                    }
+                    val ip = pk.address.hostAddress ?: continue
+                    synchronized(found) {
+                        found[ip] = JSONObject().put("ip", ip).put("port", port)
+                            .put("name", name).put("verified", verified)
+                    }
+                    if (firstAt == 0L) firstAt = System.currentTimeMillis()   // keep listening briefly for other PCs
+                } catch (_: SocketTimeoutException) {
+                } catch (_: Exception) {
+                }
+            }
+        } finally {
+            sock.close()
+        }
+    }
+
+    private fun send(sock: DatagramSocket, data: ByteArray, to: InetAddress) {
+        try {
+            sock.send(DatagramPacket(data, data.size, to, PORT))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun sweep(sock: DatagramSocket, data: ByteArray, c: Cand) {
+        if (c.prefix < 22 || c.prefix > 30) return   // only small home-sized subnets
+        val ip = ByteBuffer.wrap(c.local.address).int
+        val mask = -1 shl (32 - c.prefix)
+        val network = ip and mask
+        val last = network or mask.inv()
+        var h = network + 1
+        while (h < last) {
+            if (h != ip) {
+                send(sock, data, InetAddress.getByAddress(ByteBuffer.allocate(4).putInt(h).array()))
+            }
+            h++
+        }
     }
 
     companion object {

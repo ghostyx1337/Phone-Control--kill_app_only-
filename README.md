@@ -50,3 +50,9 @@ You don't need to type the IP any more. When the PIN page opens, the app sends a
 - If more than one PC answers, tap the one you want. If none answers, tap the message to retry or type the address by hand.
 - It works on Wi-Fi and USB tethering. Some guest or public Wi-Fi networks block broadcasts.
 - To turn it off on the PC set `"discovery": false` in `config.json`.
+
+### If "PC not found" appears
+- **USB tethering:** the app now searches every network interface, including the USB link, and also tries every address of the subnet directly. The message shows which interfaces were searched, for example `rndis0 192.168.42.129/24`. If that list does not contain the USB link, turn USB tethering off and on again, then tap the message to retry.
+- **Windows firewall:** the USB tethering link usually counts as a *Public* network in Windows. Run `python phone_control.py --install` as Administrator (it opens the ports for all network types), or allow Python on Public networks. Without this, Windows silently drops the phone's search.
+- **Check the PC log** (`phone_control.log`): you should see `Auto-discovery listening on UDP port 45454` at start-up and `Discovery request from phone at ...` when the phone searches. If the first line is there but the second never appears, the firewall is blocking it.
+- As a last resort type the PC's address once (the PC's IP on the tethering adapter, see `ipconfig`).
