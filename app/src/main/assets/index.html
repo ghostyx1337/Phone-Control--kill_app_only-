@@ -191,6 +191,29 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
   transition:border-color .25s,box-shadow .25s,transform .3s var(--spring)}
 #addr:focus{border-color:var(--blue);box-shadow:0 0 0 5px rgba(79,124,255,.18);transform:scale(1.03)}
 #addr::placeholder{color:var(--muted)}
+.fp{position:relative;width:78px;height:78px;border-radius:50%;margin-top:20px;display:none;align-items:center;justify-content:center;overflow:visible;
+  background:linear-gradient(135deg,rgba(79,124,255,.3),rgba(139,92,246,.3));border:1px solid var(--line);
+  transition:transform .3s var(--spring),background .4s,box-shadow .4s}
+.fp.show{display:flex}
+.fp:active{transform:scale(.88)}
+.fp svg{width:40px;height:40px;fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;position:relative;z-index:1}
+.fp::before,.fp::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(139,92,246,.55);animation:ring 2.8s ease-out infinite;pointer-events:none}
+.fp::after{animation-delay:1.4s}
+.fp .sl{position:absolute;left:14px;right:14px;top:14px;height:3px;border-radius:3px;background:linear-gradient(90deg,transparent,#8fb0ff,transparent);opacity:0;z-index:2}
+.fp.scan .sl{opacity:1;animation:scanln 1.1s ease-in-out infinite alternate}
+@keyframes scanln{to{transform:translateY(48px)}}
+.fp.scan{box-shadow:0 0 40px rgba(79,124,255,.6)}
+.fp.ok{background:linear-gradient(135deg,rgba(34,197,94,.55),rgba(16,185,129,.5));box-shadow:0 0 50px rgba(34,197,94,.7);transform:scale(1.15)}
+#fpAsk{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:420px;margin:0 auto;z-index:25;
+  background:rgba(27,31,42,.97);border:1px solid var(--line);border-radius:24px;padding:18px;box-shadow:0 18px 50px #000b;
+  transform:translateY(160%);opacity:0;transition:transform .6s var(--spring),opacity .4s;pointer-events:none}
+#fpAsk.show{transform:none;opacity:1;pointer-events:auto}
+#fpAsk b{display:block;font-size:17px;margin-bottom:4px}
+#fpAsk span{color:var(--muted);font-size:14px}
+#fpAsk .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+#fpAsk button{height:48px;border-radius:24px;font-size:16px;font-weight:600;background:rgba(255,255,255,.08);transition:transform .2s var(--spring)}
+#fpAsk button:active{transform:scale(.93)}
+#fpAsk #fpYes{background:linear-gradient(135deg,var(--blue),var(--violet));color:#fff}
 </style></head><body>
 <div class=bg><i></i><i></i><i></i></div><canvas id=fx></canvas><div class=stars id=stars></div><div class=shock id=shock></div>
 
@@ -206,6 +229,8 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
     <button id=go aria-label=Unlock><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
   </div>
   <div class="err st" id=err style="--i:5"></div>
+  <button class="fp st" id=fp style="--i:6" aria-label="Unlock with fingerprint"><i class=sl></i>
+    <svg viewBox="0 0 48 48"><path d="M9 17a17 17 0 0 1 30 0"/><path d="M10 26v3"/><path d="M14 41c1.5-3 2-6 2-10v-7a8 8 0 0 1 16 0v4"/><path d="M24 24v8c0 4-1 7-3 10"/><path d="M32 32c0 4-.5 7-2 10"/><path d="M38 26v4c0 4-.7 7-2 10"/></svg></button>
 </div>
 
 <div id=main class="view">
@@ -222,6 +247,8 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
 </div>
 
 <div class=offline id=offline>Offline</div>
+<div id=fpAsk><b>Use your fingerprint?</b><span>Unlock PC Control with your fingerprint next time. Your PIN is stored encrypted on this phone.</span>
+  <div class=row><button id=fpNo>Not now</button><button id=fpYes>Yes</button></div></div>
 <div id=toast></div>
 
 <script>
@@ -255,6 +282,7 @@ function show(id) {
   for (const v of ['login', 'main']) { const el = $(v); if (v === id) { el.classList.remove('leave'); el.classList.add('active'); }
     else if (el.classList.contains('active')) { el.classList.remove('active'); el.classList.add('leave'); setTimeout(() => el.classList.remove('leave'), 800); } }
   document.body.classList.toggle('inmain', id === 'main');
+  if (id === 'login') setTimeout(() => { const a = !window._noAuto; window._noAuto = false; bioInit(a); }, 900);
   if (id !== 'main') document.body.classList.remove('on');
 }
 function shake() { const b = $('pinrow'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); buzz([30,40,30]); }
@@ -270,10 +298,13 @@ async function unlock(auto) {
   try {
     const r = await api({action:'list'});
     $('go').classList.remove('load');
-    if (!r.ok) { if (!auto) { $('err').textContent = r.data.error || 'Error'; shake(); } show('login'); return; }
+    if (!r.ok) { if (!auto) { $('err').textContent = r.data.error || 'Error'; shake(); }
+      if (viaBio && r.status === 401) { Bio.forget(); bioInit(false); $('err').textContent = 'Saved PIN is outdated - enter your PIN'; $('pin').value = ''; }
+      viaBio = false; show('login'); return; }
     localStorage.setItem('addr', $('addr').value.trim());
     if (!auto) { $('login').classList.add('opened'); buzz(25); await sleep(750); }
     render(r.data.processes); show('main'); startPoll();
+    const wasBio = viaBio; viaBio = false; if (!wasBio) setTimeout(offerFp, 1200);
   } catch(e) { $('go').classList.remove('load'); if (!auto) { $('err').textContent = 'Cannot reach PC'; shake(); } show('login'); }
 }
 
@@ -391,11 +422,44 @@ $('go').onclick = () => unlock(false);
 $('pin').onkeydown = e => { if (e.key === 'Enter') unlock(false); };
 let typT = null;
 $('pin').oninput = () => { const l = $('login'); l.classList.add('typing'); buzz(8); clearTimeout(typT); typT = setTimeout(() => l.classList.remove('typing'), 450); };
-$('lockBtn').onclick = () => { buzz(15); lock(); };
+$('lockBtn').onclick = () => { if (lpT === 'done') { lpT = null; return; } clearTimeout(lpT); lpT = null; buzz(15); window._noAuto = true; lock(); };
 let sx = null;  // swipe left/right to change app
 document.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, {passive:true});
 document.addEventListener('touchend', e => { if (sx === null || procs.length < 2 || busy) return; const dx = e.changedTouches[0].clientX - sx; sx = null;
   if (Math.abs(dx) > 70) { idx = (idx + (dx < 0 ? 1 : procs.length - 1)) % procs.length; localStorage.setItem('idx', idx); buzz(12); render(); } }, {passive:true});
+
+// ---------- fingerprint (works only inside the Android app)
+const hasBio = () => !!(window.Bio && Bio.available());
+let viaBio = false, bioBusy = false, lpT = null;
+function bioInit(auto) {
+  const has = hasBio() && Bio.hasSaved();
+  $('fp').classList.toggle('show', has);
+  if (has && auto) bioTry();
+}
+function bioTry() {
+  if (bioBusy || !window.Bio) return;
+  if (!base()) { $('err').textContent = 'Enter the PC address first'; shake(); return; }
+  $('err').textContent = ''; bioBusy = true; $('fp').classList.add('scan'); Bio.unlock();
+}
+window.onBioPin = p => {
+  bioBusy = false; const f = $('fp'); f.classList.remove('scan'); f.classList.add('ok'); buzz(25);
+  viaBio = true; $('pin').value = p; setTimeout(() => f.classList.remove('ok'), 900); unlock(false);
+};
+window.onBioFail = m => {
+  bioBusy = false; $('fp').classList.remove('scan');
+  if (m) { $('err').textContent = m; shake(); bioInit(false); }
+};
+window.onBioSaved = ok => { toast(ok ? 'Fingerprint unlock is on' : 'Fingerprint not saved'); };
+$('fp').onclick = () => { buzz(15); bioTry(); };
+function offerFp() { if (hasBio() && !Bio.hasSaved() && !localStorage.getItem('fpNo')) $('fpAsk').classList.add('show'); }
+$('fpYes').onclick = () => { $('fpAsk').classList.remove('show'); Bio.save(pin); };
+$('fpNo').onclick = () => { $('fpAsk').classList.remove('show'); localStorage.setItem('fpNo', '1'); };
+// long-press the lock icon to remove fingerprint unlock
+$('lockBtn').addEventListener('pointerdown', () => {
+  clearTimeout(lpT);
+  lpT = setTimeout(() => { lpT = 'done'; if (hasBio() && Bio.hasSaved()) { Bio.forget(); localStorage.removeItem('fpNo'); toast('Fingerprint unlock removed'); buzz(40); } }, 800);
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('lockBtn').addEventListener(ev, () => { if (lpT && lpT !== 'done') { clearTimeout(lpT); lpT = null; } }));
 
 $('addr').value = localStorage.getItem('addr') || '';
 show('login');
