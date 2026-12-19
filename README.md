@@ -56,3 +56,11 @@ You don't need to type the IP any more. When the PIN page opens, the app sends a
 - **Windows firewall:** the USB tethering link usually counts as a *Public* network in Windows. Run `python phone_control.py --install` as Administrator (it opens the ports for all network types), or allow Python on Public networks. Without this, Windows silently drops the phone's search.
 - **Check the PC log** (`phone_control.log`): you should see `Auto-discovery listening on UDP port 45454` at start-up and `Discovery request from phone at ...` when the phone searches. If the first line is there but the second never appears, the firewall is blocking it.
 - As a last resort type the PC's address once (the PC's IP on the tethering adapter, see `ipconfig`).
+
+### PC window
+Run `python phone_control.py --gui` for a small window instead of the console: it shows the PC's addresses (for example `Ethernet 3  10.46.x.x:8000`), a one-click pairing code, the paired phones, your apps (add a program with a file picker) and the activity log. The "Phone connection" box tells you whether the phone's search ever arrived. Its button opens the Windows firewall for the phone (needs Administrator). For auto-start with the window use `python phone_control.py --install --gui`.
+
+### Three ways the app finds the PC (all run together)
+1. The phone broadcasts a search on every network interface, including the USB link.
+2. The PC announces itself with outgoing broadcasts, which works even if the firewall blocks incoming searches.
+3. If both fail, the phone asks every address of its subnet over HTTP (port 8000 or the last working port).
