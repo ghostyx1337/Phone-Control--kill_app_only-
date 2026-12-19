@@ -20,3 +20,25 @@ Standalone Android app for `phone_control.py`: PIN page, then one big round on/o
 - Next time the PIN page asks for your fingerprint automatically. Tap the fingerprint button to try again, or type the PIN as usual.
 - The PIN is encrypted with a key that only works after a fingerprint check. If you add or remove a fingerprint in Android settings, the app forgets it and asks for the PIN again.
 - To turn it off: long-press the small lock icon on the main screen.
+
+## Pairing (phone and PC verify each other)
+1. Make sure the new `phone_control.py` is running on the PC.
+2. On the PC run `python phone_control.py --pair`. It prints a one-time code, valid for 2 minutes.
+3. In the app: enter the PC address, tap **Pair this phone with your PC**, type the code.
+4. From now on every request is signed by the phone and every answer is signed by the PC. A fake PC, or another phone that only knows the PIN, is rejected. A green shield appears in the app while the PC is verified.
+
+The secret key is never sent over the network: both sides derive it from the code. The phone stores it encrypted with the Android Keystore.
+
+Once one phone is paired, the PC refuses unpaired clients (including the plain browser page). To allow both, set `"allow_unpaired": true` in the `pairing` section of `config.json`.
+
+### MAC address check (extra layer, on the PC)
+When pairing, the PC records the phone's MAC address (read from the ARP table). In `config.json`:
+`"pairing": {"mac_check": "warn"}`
+- `off`: no MAC check
+- `warn` (default): a changed MAC is written to the log and shown in the activity log
+- `strict`: a changed or unreadable MAC is refused
+
+Notes: a MAC can be faked and Android hides other devices' MACs from apps, so the key is the real proof of identity and the MAC is only a second check. Phones use a different private MAC per Wi-Fi network, so if you switch networks in `strict` mode, pair again. It only works when the phone and PC are on the same network.
+
+### Commands
+`python phone_control.py --pair` / `--devices` / `--unpair NAME_OR_ID`

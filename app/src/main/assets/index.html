@@ -214,6 +214,28 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
 #fpAsk button{height:48px;border-radius:24px;font-size:16px;font-weight:600;background:rgba(255,255,255,.08);transition:transform .2s var(--spring)}
 #fpAsk button:active{transform:scale(.93)}
 #fpAsk #fpYes{background:linear-gradient(135deg,var(--blue),var(--violet));color:#fff}
+#pairSheet{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:420px;margin:0 auto;z-index:25;
+  background:rgba(27,31,42,.97);border:1px solid var(--line);border-radius:24px;padding:18px;box-shadow:0 18px 50px #000b;
+  transform:translateY(160%);opacity:0;transition:transform .6s var(--spring),opacity .4s;pointer-events:none}
+#pairSheet.show{transform:none;opacity:1;pointer-events:auto}
+#pairSheet b{display:block;font-size:17px;margin-bottom:4px}
+#pairSheet span{color:var(--muted);font-size:14px}
+#pairSheet .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+#pairSheet button{height:48px;border-radius:24px;font-size:16px;font-weight:600;background:rgba(255,255,255,.08);transition:transform .2s var(--spring)}
+#pairSheet button:active{transform:scale(.93)}
+#pairSheet #psYes{background:linear-gradient(135deg,var(--blue),var(--violet));color:#fff}
+#pcode{width:100%;height:54px;margin-top:14px;border-radius:27px;border:1px solid var(--line);outline:0;background:rgba(255,255,255,.06);
+  color:var(--text);font-size:20px;letter-spacing:3px;text-align:center;text-transform:uppercase;user-select:text;-webkit-user-select:text;transition:border-color .25s,box-shadow .25s}
+#pcode:focus{border-color:var(--blue);box-shadow:0 0 0 5px rgba(79,124,255,.18)}
+#psErr{color:#ff8d8a;font-size:14px;min-height:20px;margin-top:10px;text-align:center}
+.plink{margin-top:16px;font-size:14px;color:var(--muted);padding:8px 14px;border-radius:99px;display:none;transition:color .4s,transform .25s var(--spring)}
+.plink:active{transform:scale(.93)}
+.plink.ok{color:#5ee08a}
+.shield{position:fixed;left:16px;top:calc(14px + env(safe-area-inset-top));width:44px;height:44px;border-radius:50%;pointer-events:none;
+  background:rgba(34,197,94,.16);border:1px solid rgba(34,197,94,.4);display:flex;align-items:center;justify-content:center;
+  opacity:0;transform:scale(.3) rotate(-30deg);transition:opacity .5s,transform .7s var(--spring);box-shadow:0 0 24px rgba(34,197,94,.35)}
+.shield.show{opacity:1;transform:none}
+.shield svg{width:22px;height:22px;fill:none;stroke:#5ee08a;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
 </style></head><body>
 <div class=bg><i></i><i></i><i></i></div><canvas id=fx></canvas><div class=stars id=stars></div><div class=shock id=shock></div>
 
@@ -231,9 +253,11 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
   <div class="err st" id=err style="--i:5"></div>
   <button class="fp st" id=fp style="--i:6" aria-label="Unlock with fingerprint"><i class=sl></i>
     <svg viewBox="0 0 48 48"><path d="M9 17a17 17 0 0 1 30 0"/><path d="M10 26v3"/><path d="M14 41c1.5-3 2-6 2-10v-7a8 8 0 0 1 16 0v4"/><path d="M24 24v8c0 4-1 7-3 10"/><path d="M32 32c0 4-.5 7-2 10"/><path d="M38 26v4c0 4-.7 7-2 10"/></svg></button>
+  <button class="plink st" id=plink style="--i:7"></button>
 </div>
 
 <div id=main class="view">
+  <div class=shield id=shield><svg viewBox="0 0 48 48"><path d="M24 5l15 6v11c0 10-6 17-15 21C15 39 9 32 9 22V11z"/><path d="M17 24l5 5 9-10"/></svg></div>
   <button class=lockbtn id=lockBtn aria-label=Lock><svg viewBox="0 0 64 64"><path d="M20 28V20a12 12 0 0 1 24 0v8"/><rect x=14 y=28 width=36 height=26 rx=7 /></svg></button>
   <div class=tilt id=tilt><div class="stage st" id=stage style="--i:0">
     <div class=halo></div>
@@ -249,6 +273,10 @@ body.inmain:not(.on) .bg i:nth-child(3){background:#ff2d6f;opacity:.2}
 <div class=offline id=offline>Offline</div>
 <div id=fpAsk><b>Use your fingerprint?</b><span>Unlock PC Control with your fingerprint next time. Your PIN is stored encrypted on this phone.</span>
   <div class=row><button id=fpNo>Not now</button><button id=fpYes>Yes</button></div></div>
+<div id=pairSheet><b id=psTitle>Pair with your PC</b><span id=psText></span>
+  <input id=pcode type=text autocapitalize=characters autocomplete=off spellcheck=false placeholder="XXXX-XXXX-XXXX" maxlength=14>
+  <div id=psErr></div>
+  <div class=row><button id=psNo>Cancel</button><button id=psYes>Pair</button></div></div>
 <div id=toast></div>
 
 <script>
@@ -267,12 +295,31 @@ function base() {
   if (!/^https?:\/\//i.test(a)) a = 'http://' + a;
   return a;
 }
+async function post(path, obj, ctl) {
+  const r = await fetch(base() + path, {method:'POST', signal: ctl.signal, headers:{'Content-Type':'application/json'}, body: JSON.stringify(obj)});
+  let j = {}; try { j = await r.json(); } catch(e) {}
+  return {ok: r.ok, status: r.status, data: j};
+}
+function setShield(v) { $('shield').classList.toggle('show', !!v); }
+// When this phone is paired, every request is signed with the shared key and every answer must be
+// signed by the PC too. A PC (or fake) that does not know the key is rejected.
 async function api(body) {
   const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 7000);
   try {
-    const r = await fetch(base() + '/api', {method:'POST', signal: ctl.signal, headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({pin}, body))});
-    let j = {}; try { j = await r.json(); } catch(e) {}
-    return {ok: r.ok, status: r.status, data: j};
+    if (!(window.Dev && Dev.isPaired())) { setShield(false); return await post('/api', Object.assign({pin}, body), ctl); }
+    const dev = Dev.devId();
+    const c = await post('/auth/challenge', {dev}, ctl);
+    if (!c.ok || !c.data.ch) return {ok:false, status:c.status, data:{error: c.data.error || 'PC did not answer'}};
+    const ch = c.data.ch, b = JSON.stringify(Object.assign({pin}, body));
+    const r = await post('/api/secure', {dev, ch, body: b, sig: Dev.sign(ch, b)}, ctl);
+    if (r.data.body && r.data.sig) {
+      if (!Dev.verify(ch, r.data.body, r.data.sig)) { setShield(false); return {ok:false, status:495, data:{error:'This PC could not be verified - not your PC?'}}; }
+      setShield(true);
+      let d = {}; try { d = JSON.parse(r.data.body); } catch(e) {}
+      return {ok: r.ok, status: r.status, data: d};
+    }
+    setShield(false);
+    return {ok:false, status:r.status, data:{error: r.data.error || 'Not verified - pair this phone again'}};
   } finally { clearTimeout(to); }
 }
 function toast(t) { const e = $('toast'); e.textContent = t; e.className = 'show'; clearTimeout(toastT); toastT = setTimeout(() => e.className = '', 2400); }
@@ -461,6 +508,47 @@ $('lockBtn').addEventListener('pointerdown', () => {
 });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('lockBtn').addEventListener(ev, () => { if (lpT && lpT !== 'done') { clearTimeout(lpT); lpT = null; } }));
 
+// ---------- pairing (Android app only)
+function plinkUpdate() {
+  const el = $('plink');
+  if (!window.Dev) { el.style.display = 'none'; return; }
+  el.style.display = 'block'; const ok = Dev.isPaired();
+  el.textContent = ok ? '✓ Paired with your PC' : 'Pair this phone with your PC';
+  el.classList.toggle('ok', ok);
+}
+function openPair() {
+  const ok = Dev.isPaired();
+  $('psTitle').textContent = ok ? 'Paired' : 'Pair with your PC';
+  $('psText').textContent = ok ? 'This phone and your PC check each other with a private key on every request. Only this phone can control the PC now.'
+    : 'On the PC run  python phone_control.py --pair  and type the code it shows (valid for 2 minutes).';
+  $('pcode').style.display = ok ? 'none' : 'block'; $('pcode').value = '';
+  $('psYes').textContent = ok ? 'Unpair' : 'Pair'; $('psErr').textContent = '';
+  $('pairSheet').classList.add('show');
+}
+$('plink').onclick = openPair;
+$('psNo').onclick = () => $('pairSheet').classList.remove('show');
+$('pcode').oninput = e => { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); e.target.value = v.replace(/(.{4})(?=.)/g, '$1-'); };
+$('psYes').onclick = async () => {
+  if (Dev.isPaired()) { Dev.unpair(); setShield(false); plinkUpdate(); $('pairSheet').classList.remove('show'); toast('Unpaired'); return; }
+  const code = $('pcode').value.replace(/[^A-Z0-9]/g, '');
+  if (!base()) { $('psErr').textContent = 'Enter the PC address first'; return; }
+  if (code.length < 12) { $('psErr').textContent = 'Type the 12-character code'; return; }
+  const btn = $('psYes'); btn.disabled = true; btn.textContent = 'Pairing…'; $('psErr').textContent = '';
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const dev = Dev.devId();
+    const a = await post('/pair/start', {dev, name: Dev.name()}, ctl);
+    if (!a.ok) throw new Error(a.data.error || 'Pairing refused');
+    const p = JSON.parse(Dev.pairProof(dev, code, a.data.ns));
+    const b = await post('/pair/finish', {dev, np: p.np, proof: p.proof}, ctl);
+    if (!b.ok) throw new Error(b.data.error || 'Wrong code');
+    if (!Dev.pairVerify(b.data.proof_pc)) throw new Error('This PC could not prove it knows the code');
+    $('pairSheet').classList.remove('show'); plinkUpdate(); buzz([20, 30, 40]); toast('Paired - phone and PC verified');
+  } catch (e) { $('psErr').textContent = e.name === 'AbortError' ? 'PC did not answer' : e.message; buzz(40); }
+  finally { clearTimeout(to); btn.disabled = false; btn.textContent = Dev.isPaired() ? 'Unpair' : 'Pair'; }
+};
+
 $('addr').value = localStorage.getItem('addr') || '';
+plinkUpdate();
 show('login');
 </script></body></html>

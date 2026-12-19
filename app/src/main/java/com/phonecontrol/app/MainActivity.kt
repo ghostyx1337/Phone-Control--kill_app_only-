@@ -48,6 +48,7 @@ class MainActivity : Activity() {
         }
         web.webViewClient = WebViewClient()
         web.addJavascriptInterface(BioBridge(), "Bio")
+        web.addJavascriptInterface(DeviceAuth(this), "Dev")
 
         if (savedInstanceState == null) {
             web.loadUrl("file:///android_asset/index.html")
