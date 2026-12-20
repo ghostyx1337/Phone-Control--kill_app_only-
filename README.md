@@ -64,3 +64,16 @@ Run `python phone_control.py --gui` for a small window instead of the console: i
 1. The phone broadcasts a search on every network interface, including the USB link.
 2. The PC announces itself with outgoing broadcasts, which works even if the firewall blocks incoming searches.
 3. If both fail, the phone asks every address of its subnet over HTTP (port 8000 or the last working port).
+
+## PC: background service + window
+- **Install once** (PowerShell as Administrator, in the folder with `phone_control.py`): `python phone_control.py --install`, then `schtasks /Run /TN PhoneControl` (or log off and on). From then on it starts by itself at every Windows login, hidden, as Administrator.
+- **Open the window any time** (no Administrator needed): `python phone_control.py --gui`, or the "Desktop shortcut" button inside the window. If the service is running the window just attaches to it and shows its status and log; closing the window never stops the service.
+- Remove it: `python phone_control.py --uninstall` (or the button in the window).
+- If you run `--gui` while no service is installed, the window runs the server itself (closing it stops it). Its "Install" button moves it into the background.
+
+## Bluetooth tethering (PAN)
+1. On the phone turn on **Bluetooth tethering** (Settings > Network > Hotspot & tethering).
+2. Pair the phone with the PC once in Windows (Settings > Bluetooth & devices).
+3. In the PC window, card "Bluetooth": choose the phone, tick "Connect automatically…". The service then retries every ~25 s (60 s after a failure) when the phone is not connected any other way, and logs the result. "Connect now" tries immediately.
+4. The app finds the PC over that link like any other (the phone's `bt-pan` interface is searched too).
+If Windows refuses, do it by hand once: Control Panel > Devices and Printers > right-click the phone > Connect using > Access point.
